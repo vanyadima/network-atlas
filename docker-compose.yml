@@ -1,0 +1,59 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: atlas
+      POSTGRES_USER: atlas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?скопируйте .env.example в .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5433:5432"]  # только для локального сканера
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U atlas -d atlas]
+      interval: 5s
+      retries: 20
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      SECRET_KEY: ${SECRET_KEY:?}
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+      MIKROTIK_URL: ${MIKROTIK_URL:-}
+      MIKROTIK_USER: ${MIKROTIK_USER:-}
+      MIKROTIK_PASSWORD: ${MIKROTIK_PASSWORD:-}
+      MIKROTIK_VERIFY_TLS: ${MIKROTIK_VERIFY_TLS:-true}
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u;u.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      retries: 20
+  scanner:
+    build: ./backend
+    restart: unless-stopped
+    command: [python, -m, app.scanner]
+    network_mode: host  # ARP работает только в сегменте хоста (Linux)
+    user: root
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5433"
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      SCANNER_NAME: local
+    depends_on:
+      backend: {condition: service_healthy}
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports: ["${HTTP_PORT:-8080}:80"]
+    depends_on:
+      backend: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1/"]
+      interval: 10s
+volumes:
+  pgdata:
